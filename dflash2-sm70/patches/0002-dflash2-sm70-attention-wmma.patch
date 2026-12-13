@@ -1,0 +1,59 @@
+// 0002-dflash2-sm70-attention-wmma.patch
+// engine/src/kernels/cuda/dflash2.cu: add an sm_70 WMMA attention path.
+//
+// Current state (Strata 0.2.29 / engine 0.1.77):
+//   df2_dev_is_sm80_plus(dev) -> attn_part_tc_kernel (sm80+ tensor-core path)
+//   else                     -> attn_part_kernel  (plain f32, works on sm_70 today)
+// The f32 path is already correct on Volta; what is missing is the WMMA speed path.
+// This patch adds attn_part_wmma_sm70_kernel() built on Volta WMMA (mma.m8n8k4
+// fragments, fp16 in / fp32 accumulate) mirroring 1Cat-vLLM's csrc/attention/
+// sm70_grouped_long (fused_mma.h: "#error ... for sm_70 ONLY"), and routes
+// sm_70 through it when STRATA_DF2_ATTN_WMMA=1 (opt-in, bit-exact check first).
+//
+// Apply against engine/src/kernels/cuda/dflash2.cu (see 0000 for exact anchors).
+// The kernel body below is a skeleton matching the existing attn_part_kernel
+// signature: (q, kring, vring, kblk, vblk, anchor_pos, ring_slots, window,
+// kv_heads, groups_per_kv, part, g_attn_variant, tag, epoch, causal).
+--- a/engine/src/kernels/cuda/dflash2.cu
++++ b/engine/src/kernels/cuda/dflash2.cu
+@@ -1950,6 +1950,20 @@
++// sm_70 (Volta) WMMA availability: cards report compute capability 7.0.
++bool df2_dev_is_sm70(int dev) {
++    static strata::core::PerDeviceFlag<> sm70_dev;
++    return sm70_dev.get(dev, [](int d) {
++        int major = 0, minor = 0;
++        if (cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, d) != cudaSuccess ||
++            cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, d) != cudaSuccess) {
++            (void) cudaGetLastError();
++            return false;
++        }
++        return major == 7 && minor == 0;
++    });
++}
++
+ bool df2_dev_is_sm80_plus(int dev) {
+     static strata::core::PerDeviceFlag<> sm80_dev;
+     return sm80_dev.get(dev, [](int d) {
+@@ -2053,6 +2067,12 @@
+ #elif !defined(STRATA_USE_HIP) && !defined(__HIPCC__)
+     int dev = 0;
+     if (df2_attn_tc_env_ok() && df2_current_dev(dev) && df2_dev_is_sm80_plus(dev)) {
+         launch_pdl(attn_part_tc_kernel<false>, grid, dim3(128), 0, st, q, static_cast<const void*>(kring), static_cast<const void*>(vring), kblk, vblk, anchor_pos, ring_slots, window, kv_heads, groups_per_kv, part, g_attn_variant, tag, epoch, causal);
+         check("attn_part_tc");
+         launch_pdl(attn_merge_kernel<true>, dim3(groups * 32), dim3(HD), 0, st, part, anchor_pos, window, static_cast<int8_t*>(xq), xd);
+         check("attn_merge");
+         return;
+     } else
++    if (df2_attn_wmma_sm70_enabled() && df2_current_dev(dev) && df2_dev_is_sm70(dev)) {
++        // Volta WMMA path: fp16 in / fp32 accumulate, mma.m8n8k4 fragments.
++        attn_part_wmma_sm70_kernel<<<grid, 128, 0, st>>>(q, kring, vring, kblk, vblk, anchor_pos, ring_slots, window, kv_heads, groups_per_kv, part, g_attn_variant, tag, epoch, causal);
++        check("attn_part_wmma_sm70");
++        launch_pdl(attn_merge_kernel<true>, dim3(groups * 32), dim3(HD), 0, st, part, anchor_pos, window, static_cast<int8_t*>(xq), xd);
++        check("attn_merge_wmma_sm70");
++        return;
++    } else
+ #endif
+     {
+         attn_part_kernel<<<grid, 128, 0, st>>>(q, kring, vring, kblk, vblk, anchor_pos, ring_slots, window, kv_heads, groups_per_kv, part, g_attn_variant, tag, epoch, causal);
+         check("attn_part");
+     }

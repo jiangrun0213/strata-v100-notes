@@ -10,6 +10,19 @@
 
 ---
 
+## 目录 / 分支记录
+
+| 记录 | 机器 | 主题 | 关键数字 |
+|---|---|---|---|
+| **本文**（Flash-Next 125B） | 2× V100-SXM2-16GB（NV6 NVLink） | 编译移植、peer-tier 双卡、256K 上下文 | 解码 71.7–72.7 tok/s，prefill 765 tok/s |
+| [**dflash2-sm70/**](dflash2-sm70/README.md) | 1× V100-SXM2-16GB（sm_70） | **Qwen4-35B-A3B GSQ-RCO IQ3_XXS + DFlash2 草稿头在 V100 上跑通** | 总体 119.1 → **128.0 tok/s**，代码 136.9 → **166.1（+21.3%）**，峰值 **183.8** |
+
+> **DFlash2 那条的价值点**：官方标注门槛 cc ≥ 7.5（RTX 20+），V100 不在列；
+> 实测门槛落在 **control 层（Python `sm >= 75`）**，引擎侧并无 sm80 硬依赖（attention 走 f32 回落），
+> 直接把 `--draft*` 参数写进 config 即可跑起来，且比 MTP 快。
+
+---
+
 ## 1. 背景：为什么 V100 能跑 Strata
 
 Strata 源码中存在社区实验构建选项（对应 issue #236）：

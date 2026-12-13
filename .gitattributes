@@ -1,0 +1,6 @@
+*.sh text eol=lf
+*.patch text eol=lf
+*.cuh text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.json text eol=lf

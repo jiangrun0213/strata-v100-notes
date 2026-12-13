@@ -1,0 +1,21 @@
+// 0001-dflash2-sm70-relax-control-gate.patch
+// Strata control layer: let Qwen4 DFlash2 through on Volta (sm_70).
+// The hard gate is terminal/strata_control/drafting.py:
+//   qwen4_cuda_arch_ok(): "sm >= 75"  ->  sm_70 rejected at the door
+// Relax it to sm >= 70 (opt-in, engine-side kernels still decide).
+// NOTE: apply against Strata 0.2.29 (terminal/strata_control/drafting.py).
+--- a/terminal/strata_control/drafting.py
++++ b/terminal/strata_control/drafting.py
+@@ -960,8 +960,8 @@
+ def qwen4_cuda_arch_ok(backend: str | None, archs: Any = None) -> bool:
+-    """Qwen4 DFlash2 CUDA architecture gate: NVIDIA CUDA sm_75+ (Turing, Ampere, Ada, Hopper, Blackwell, DGX Spark)."""
++    """Qwen4 DFlash2 CUDA architecture gate: NVIDIA CUDA sm_70+ (Volta + newer; sm_70 opt-in,
++    engine-side f32/WMMA kernels decide the real path)."""
+     if str(backend or "").strip().lower() != "cuda":
+         return False
+     first = first_arch(archs)
+     if not first:
+         return True
+     sm = qwen4_sm_number(archs)
+-    return sm is not None and sm >= 75
++    return sm is not None and sm >= 70
