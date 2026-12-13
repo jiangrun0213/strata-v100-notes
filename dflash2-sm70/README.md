@@ -153,7 +153,111 @@ strata serve: after the expert cache was written 1104 MiB were free; 324 MiB wer
 
 ---
 
-## 6. 固化与回滚
+## 6. 思考等级与思考预算（xhigh + budget 1000）
+
+> **一个坑比 DFlash2 本身更容易踩**：Qwen4 的思考默认是 `xhigh`（不是 high），
+> 而 xhigh 的思考量极不稳定 —— 短问答 ~900 字符，代码 2600+，长文可达 **12500** 字符。
+> 客户端 `max_tokens` 给小了，思考会把预算吃光，**整个回复变成空**。
+
+### 6.1 默认等级是 xhigh（OBSERVED）
+
+服务端函数实测（`serve/qwen4_kind.py:effort_default`）：
+
+```python
+config: effort='xhigh'  thinking='on'  reasoning_effort=None
+qwen4_kind.effort_default(cfg) = 'xhigh'      # 服务端认定的默认等级
+DEFAULT_EFFORT (模型自身默认)  = 'high'        # 被 config 覆盖
+EFFORT_TEMPLATE_VALUE['xhigh'] = 'xhigh'
+```
+
+**优先级链**（源码定义，从上往下覆盖）：
+
+```
+请求自身的 reasoning_effort / enable_thinking
+  > config 的 reasoning_effort
+    > thinking: "off"            （关）
+      > config 的 effort 键       ← 本例 xhigh
+        > thinking: "on"          （= high）
+          > 模型自身默认 high
+```
+
+模板里会写入 `Reasoning effort is set to xhigh. Please think carefully through the task...`。
+
+### 6.2 症状：空回复（OBSERVED）
+
+`service.log` 里出现过 **67 次**：
+
+```
+[strata] thinking: 463 of max 512 tokens, 116.2 tok/s, 4 s
+[strata] done: 512 tokens in 4 s (115.0 tok/s) (length, cancel=False), expert cache 98.2% hit
+[strata] the reply reached max tokens while still thinking, so it has no answer:
+         a thinking budget (reasoning_budget_tokens, in the request or in strata-<model>.json
+         for every request) leaves room to answer
+```
+
+`max_tokens=512` 时思考吃掉 463–475 token，剩 40 来个不够出答案 → 空回复 + `finish_reason=length`。
+
+### 6.3 max_tokens 分档（单卡 V100-16G，xhigh，无 budget）
+
+| 场景 | 1024 | 2048 | 4096 | 8192 |
+|---|---|---|---|---|
+| 短问答 | ✅ stop | ✅ stop | ✅ | ✅ |
+| 代码 | ❌ length | ❌ **length** | ✅ **stop** | ✅ stop |
+| 长文 | — | — | ❌ length | ⚠️ 需配合 budget |
+
+**结论**：代码至少 4096；短问答 1024 起。
+
+### 6.4 budget 扫描与最优值
+
+`reasoning_budget_tokens` 四档（xhigh，max_tokens=4096，单轮）：
+
+| 场景 | 无 budget | 800 | 1200 | 2000 |
+|---|---|---|---|---|
+| 短问答 | 2.97 s / stop | 2.70 s / stop | **2.03 s / stop** | 2.27 s / stop |
+| 代码 | 11.95 s / 177.5 | **8.24 s / 195.1 / stop** | 11.36 s / 181.1 | 8.79 s / 188.0 |
+| 长文 | 35.3 s / **length 截断** | **28.9 s / stop（答案 4572 字符完整）** | 34.8 s / length | 34.6 s / length |
+
+**budget = 1000 三次重复验证**（max_tokens=8192）：
+
+| 场景 | 三次 tok/s | 中位 | finish |
+|---|---|---:|---|
+| 代码 | 179.3 / 182.7 / 190.5 | **182.7** | **3/3 stop** |
+| 长文 | 123.3 / 121.2 / 123.9 | **123.3** | **3/3 stop**（答案 3027–5055 字符） |
+
+**收益不在速度（+3%），在"长任务的答案不再被思考挤掉"。**
+
+### 6.5 推荐配置
+
+```json
+{
+  "effort": "xhigh",
+  "thinking": "on",
+  "reasoning_budget_tokens": 1000
+}
+```
+
+客户端 `max_tokens` 给 **8192**（budget 1000 收思考，余 7000 给答案）。
+
+生效日志（读 config 默认值，无需每次请求传参）：
+
+```
+[strata] thinking: 763 of budget 1000 (max 8192) tokens, 111.3 tok/s, 7 s
+[strata] thinking budget reached (1000 tokens): wrapping up the thinking
+[strata] done: 3760 tokens in 32 s (118.2 tok/s) (stop, cancel=False), expert cache 98.2% hit
+```
+
+改造后的三场景（走 config 默认）：
+
+| 场景 | 耗时 | 思考 | 答案 | tok/s | finish |
+|---|---:|---:|---:|---:|---|
+| 短问答 | 1.81 s | 694 字符 | 156 字符 | 135.0 | stop |
+| 代码 | 10.63 s | 2627 字符 | 2803 字符 | 182.7 | stop |
+| 长文 | 31.91 s | 3923 字符 | **4783 字符** | 117.8 | stop |
+
+> **注意**：config 一旦写入 `reasoning_budget_tokens`（哪怕是 0），就不再走族默认值
+> （`reasoning_budget_configured = True`）。优先级：请求参数 > config 默认。
+
+## 7. 固化与回滚
 
 ```bash
 # 固化副本（与 config.json 逐字节一致）
@@ -172,7 +276,7 @@ sudo systemctl start strata
 
 ---
 
-## 7. 已知限制（诚实账）
+## 8. 已知限制（诚实账）
 
 | 项 | 状态 |
 |---|---|
@@ -184,7 +288,7 @@ sudo systemctl start strata
 
 ---
 
-## 8. 复现步骤
+## 9. 复现步骤
 
 ```bash
 # 1) 取草稿头（迅雷下 model.safetensors + config.json），校验 sha256

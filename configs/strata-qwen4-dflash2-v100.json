@@ -60,6 +60,7 @@
   "ui_thinking_written": "on",
   "log": "<STRATA>/logs/strata.log",
   "host": "0.0.0.0",
-  "api_key": "<REDACTED>",
-  "port": 18451
+  "api_key": "REDACTED_SET_ME_ON_RESTORE",
+  "port": 18451,
+  "reasoning_budget_tokens": 1000
 }
