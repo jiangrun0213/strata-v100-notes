@@ -9,7 +9,15 @@ Qwen4-35B-A3B（3.5 bpw）跑 agent 工具调用时，症状是"卡住不动 / �
 > 和 **多模式工具导致的"提前收手"**（干一半不动 → 客户端重发 → 再停）。
 
 配套脚本：[`../scripts/loopbench.py`](../scripts/loopbench.py)（诱发测试台）、
-[`../scripts/loopguard.py`](../scripts/loopguard.py)（客户端护栏）。
+[`../scripts/loopguard.py`](../scripts/loopguard.py)（结果级护栏）、
+[`../scripts/agent_retry.py`](../scripts/agent_retry.py)（客户端重试协议）、
+[`../scripts/gateway_loopguard.py`](../scripts/gateway_loopguard.py)（网关熔断）、
+[`LOOPGUARD.md`](LOOPGUARD.md)（三层防治的完整记录与实测）。
+
+> **后记（2026-12-14 11:00）**：上线后又抓到一次真实事件——同一会话 **89 轮**、
+> prompt 每轮 **+581 token**、末 23 轮输出**逐字相同的 448 token**、`finish` 全是 `stop`。
+> 这次不是截断，是**确定性不动点**：客户端把同一输入重发了 89 次。
+> 三层防治已落地并实测，见 [LOOPGUARD.md](LOOPGUARD.md)。
 
 ---
 

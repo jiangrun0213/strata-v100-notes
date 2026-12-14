@@ -17,7 +17,7 @@
 | **本文**（Flash-Next 125B） | 2× V100-SXM2-16GB（NV6 NVLink） | 编译移植、peer-tier 双卡、256K 上下文 | 解码 71.7–72.7 tok/s，prefill 765 tok/s |
 | [**dflash2-sm70/**](dflash2-sm70/README.md) | 1× V100-SXM2-16GB（sm_70） | **Qwen4-35B-A3B GSQ-RCO IQ3_XXS + DFlash2 草稿头在 V100 上跑通** | 总体 119.1 → **128.0 tok/s**，代码 136.9 → **166.1（+21.3%）**，峰值 **183.8** |
 | [**qwen4-4x3080/**](qwen4-4x3080/README.md) | **4× RTX 3080 10GB（40GB）** | **MTP 胜过 DFlash2；量化阶梯 IQ3_XXS ≈ IQ3_S 免费升级，Q4_K_XL 断崖掉 30%** | MTP spec4 **195.3 / 262.1 / 187.8**；IQ3_S **208.8 / 259.6 / 186.7**；Q4_K_XL 仅 123.8 / 181.6 / 135.5 |
-| [**agent-loop/**](agent-loop/README.md) | 同上（Qwen4-35B-A3B 3.5bpw） | **小模型工具循环的真正成因：截断冒充循环 + 多模式工具提前收手；`recovery` 一次没触发** | 6 用例 × 4 配置：`recovery=0`；`budget 1000` 命中 3/3；预算被夹到 **0.75×max_tokens**；温度 0.95 也推不出死循环 |
+| [**agent-loop/**](agent-loop/README.md) | 同上（Qwen4-35B-A3B 3.5bpw） | **小模型工具循环：截断冒充循环 + 多模式工具提前收手；真实事件是客户端把同一输入重发 89 轮** | 6 用例 × 4 配置：`recovery=0`；`budget 1000` 命中 3/3；预算被夹到 **0.75×max_tokens**；**89 轮 / 每轮 +581 tok / 末 23 轮逐字相同**；三层防治已上线（[LOOPGUARD.md](agent-loop/LOOPGUARD.md)） |
 
 > **DFlash2 那条的价值点**：官方标注门槛 cc ≥ 7.5（RTX 20+），V100 不在列；
 > 实测门槛落在 **control 层（Python `sm >= 75`）**，引擎侧并无 sm80 硬依赖（attention 走 f32 回落），
